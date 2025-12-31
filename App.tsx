@@ -1,155 +1,164 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { createRoot } from 'react-dom/client';
-import { 
-  User, Wallet, Transaction, FamilyGroup, Role, AppState, ViewMode 
-} from './types';
-import { INITIAL_USERS, INITIAL_WALLETS, INITIAL_TRANSACTIONS, INITIAL_FAMILIES } from './constants';
-import { MockBackendService } from './services/mockBackend';
-import MobilePatientView from './components/Patient/MobilePatientView';
-import DesktopDoctorView from './components/Doctor/DesktopDoctorView';
+import React, { useState, useEffect } from 'react';
+import { TenantProvider } from './src/core/contexts/TenantContext';
+import { AuthProvider } from './src/core/contexts/AuthContext';
+import { useTenant } from './src/core/contexts/TenantContext';
+import { useAuth } from './src/core/contexts/AuthContext';
+import AdminDashboard from './src/platform-admin/AdminDashboard';
+import MainLayout from './src/core/components/Layout/MainLayout';
+import Dashboard from './src/core/components/Dashboard';
+import PatientList from './src/modules/patients/PatientList';
+import AppointmentList from './src/modules/appointments/AppointmentList';
+import InvoiceList from './src/modules/billing/InvoiceList';
+import LoyaltyDashboard from './src/modules/loyalty/LoyaltyDashboard';
+import { Shield, Building2 } from 'lucide-react';
 
-// Icons
-import { Smartphone, Monitor } from 'lucide-react';
+// Main App Router Component
+const AppRouter = () => {
+  const { currentClinic, setCurrentClinic, isLoading: tenantLoading } = useTenant();
+  const { user } = useAuth();
 
-const App = () => {
-  // --- Global State Simulation ---
-  const [data, setData] = useState<AppState>({
-    users: INITIAL_USERS,
-    wallets: INITIAL_WALLETS,
-    transactions: INITIAL_TRANSACTIONS,
-    familyGroups: INITIAL_FAMILIES,
-    currentUser: INITIAL_USERS[0], // Default logged in as patient
-  });
+  const [mode, setMode] = useState<'admin' | 'clinic'>('clinic');
+  const [currentView, setCurrentView] = useState<string>('dashboard');
 
-  const [viewMode, setViewMode] = useState<ViewMode>('MOBILE_PATIENT');
-  const [isClient, setIsClient] = useState(false);
-
-  // Initialize Service
-  const backendService = useMemo(() => new MockBackendService(
-    data.users, data.wallets, data.transactions, data.familyGroups
-  ), [data.users, data.wallets, data.transactions, data.familyGroups]);
-
+  // Check if we should show admin mode (for platform admins)
   useEffect(() => {
-    setIsClient(true);
-    
-    // Basic Responsive Detection
-    const handleResize = () => {
-      if (window.innerWidth >= 1024) {
-        setViewMode('DESKTOP_KIOSK');
-        // Auto-switch user for demo context if needed, but let's stick to manual role toggle for better demo control
-        // If we switch to desktop, we likely want to be the doctor
-        if (data.currentUser?.role === Role.PATIENT) {
-           const doctor = data.users.find(u => u.role === Role.ADMIN);
-           if (doctor) setData(prev => ({ ...prev, currentUser: doctor }));
-        }
-      } else {
-        setViewMode('MOBILE_PATIENT');
-        if (data.currentUser?.role === Role.ADMIN) {
-           const patient = data.users.find(u => u.role === Role.PATIENT);
-           if (patient) setData(prev => ({ ...prev, currentUser: patient }));
-        }
-      }
-    };
-    
-    // Initial check
-    handleResize();
-
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []); // Run once on mount
-
-  const handleTransaction = (patientId: string, amount: number, category: any, type: any) => {
-    const result = backendService.processTransaction(patientId, amount, category, type);
-    if (result.success && result.updatedData) {
-      setData(prev => ({
-        ...prev,
-        users: result.updatedData.users,
-        wallets: result.updatedData.wallets,
-        transactions: result.updatedData.transactions,
-      }));
-      
-      // Haptic Feedback for Mobile
-      if (navigator.vibrate) navigator.vibrate(50);
+    // Check URL hash or localStorage for admin mode
+    const isAdminMode = window.location.hash === '#admin' ||
+      localStorage.getItem('admin_mode') === 'true';
+    if (isAdminMode) {
+      setMode('admin');
     }
-    return result;
+  }, []);
+
+  const handleEnterAdminMode = () => {
+    setMode('admin');
+    localStorage.setItem('admin_mode', 'true');
+    window.location.hash = 'admin';
   };
 
-  const handleLinkFamily = (headUserId: string, memberMobile: string) => {
-    const result = backendService.linkFamilyMember(headUserId, memberMobile);
-    if (result.success && result.updatedData) {
-      setData(prev => ({
-        ...prev,
-        users: result.updatedData.users,
-        wallets: result.updatedData.wallets,
-        transactions: result.updatedData.transactions,
-        familyGroups: result.updatedData.familyGroups
-      }));
-    }
-    return result;
+  const handleExitAdminMode = () => {
+    setMode('clinic');
+    localStorage.removeItem('admin_mode');
+    window.location.hash = '';
   };
 
-  const handleAddPatient = (name: string, mobile: string) => {
-    const result = backendService.addPatient(name, mobile);
-    if (result.success && result.updatedData) {
-      setData(prev => ({
-        ...prev,
-        users: result.updatedData.users,
-        wallets: result.updatedData.wallets
-      }));
-    }
-    return result;
+  const handleSelectClinic = (subdomain: string) => {
+    // Reload clinic by subdomain
+    window.location.reload();
   };
 
-  const toggleRole = () => {
-    if (viewMode === 'MOBILE_PATIENT') {
-      setViewMode('DESKTOP_KIOSK');
-      const doc = data.users.find(u => u.role === Role.ADMIN);
-      setData(prev => ({ ...prev, currentUser: doc || prev.currentUser }));
-    } else {
-      setViewMode('MOBILE_PATIENT');
-      const pat = data.users.find(u => u.role === Role.PATIENT);
-      setData(prev => ({ ...prev, currentUser: pat || prev.currentUser }));
-    }
+  const handleNavigate = (view: string) => {
+    setCurrentView(view);
   };
 
-  if (!isClient) return null;
+  // Loading state
+  if (tenantLoading) {
+    return (
+      <div className="h-screen flex items-center justify-center bg-gray-50">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
+          <p className="text-gray-600">Loading...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Admin Mode
+  if (mode === 'admin') {
+    return (
+      <AdminDashboard
+        onSelectClinic={handleSelectClinic}
+        onExit={handleExitAdminMode}
+      />
+    );
+  }
+
+  // Clinic Selection (if no clinic loaded)
+  if (!currentClinic) {
+    return (
+      <div className="h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 to-purple-50">
+        <div className="max-w-md w-full mx-4">
+          <div className="bg-white rounded-2xl shadow-xl p-8">
+            <div className="text-center mb-6">
+              <div className="w-16 h-16 bg-gradient-to-br from-blue-600 to-purple-600 rounded-2xl flex items-center justify-center mx-auto mb-4">
+                <Building2 size={32} className="text-white" />
+              </div>
+              <h1 className="text-2xl font-bold text-gray-900 mb-2">
+                Dental OS
+              </h1>
+              <p className="text-gray-600">
+                Multi-Tenant Practice Management System
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              <button
+                onClick={handleEnterAdminMode}
+                className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-700 hover:to-blue-700 text-white px-6 py-3 rounded-lg transition font-medium"
+              >
+                <Shield size={20} />
+                Platform Admin Access
+              </button>
+
+              <div className="relative">
+                <div className="absolute inset-0 flex items-center">
+                  <div className="w-full border-t border-gray-300"></div>
+                </div>
+                <div className="relative flex justify-center text-sm">
+                  <span className="px-2 bg-white text-gray-500">or</span>
+                </div>
+              </div>
+
+              <div className="text-center text-sm text-gray-600 p-4 bg-gray-50 rounded-lg">
+                No clinic selected. Please contact your administrator or access the platform admin dashboard.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Clinic App - Render based on current view
+  const renderView = () => {
+    switch (currentView) {
+      case 'patients':
+        return <PatientList onBack={() => handleNavigate('dashboard')} />;
+      case 'appointments':
+        return <AppointmentList onBack={() => handleNavigate('dashboard')} />;
+      case 'billing':
+        return <InvoiceList onBack={() => handleNavigate('dashboard')} />;
+      case 'loyalty':
+        return <LoyaltyDashboard />;
+      default:
+        return <Dashboard onNavigate={handleNavigate} />;
+    }
+  };
 
   return (
-    // FIX: Changed to h-screen overflow-hidden to act as a proper app shell
-    <div className="h-screen w-full bg-slate-50 relative overflow-hidden">
-      {/* Dev Toggle for Demo */}
-      <div className="fixed top-4 right-4 z-50 flex gap-2">
-        <button 
-          onClick={toggleRole}
-          className="bg-black/80 hover:bg-black text-white px-3 py-2 rounded-full text-xs font-mono shadow-lg backdrop-blur-sm flex items-center gap-2 transition-all"
-        >
-          {viewMode === 'MOBILE_PATIENT' ? <Monitor size={14} /> : <Smartphone size={14} />}
-          Switch to {viewMode === 'MOBILE_PATIENT' ? 'Doctor Kiosk' : 'Patient App'}
-        </button>
-      </div>
+    <MainLayout currentView={currentView} onNavigate={handleNavigate}>
+      {renderView()}
 
-      {viewMode === 'MOBILE_PATIENT' ? (
-        <MobilePatientView 
-          currentUser={data.currentUser!} 
-          users={data.users}
-          wallets={data.wallets}
-          transactions={data.transactions}
-          familyGroups={data.familyGroups}
-        />
-      ) : (
-        <DesktopDoctorView 
-          currentUser={data.currentUser!}
-          allUsers={data.users}
-          wallets={data.wallets}
-          transactions={data.transactions}
-          familyGroups={data.familyGroups}
-          onProcessTransaction={handleTransaction}
-          onLinkFamily={handleLinkFamily}
-          onAddPatient={handleAddPatient}
-          backendService={backendService}
-        />
-      )}
-    </div>
+      {/* Admin Mode Toggle (Hidden Button) */}
+      <button
+        onClick={handleEnterAdminMode}
+        className="fixed bottom-4 left-4 p-2 bg-purple-600 hover:bg-purple-700 text-white rounded-full shadow-lg transition opacity-20 hover:opacity-100 z-50"
+        title="Platform Admin"
+      >
+        <Shield size={20} />
+      </button>
+    </MainLayout>
+  );
+};
+
+// Main App Component with Providers
+const App = () => {
+  return (
+    <AuthProvider>
+      <TenantProvider>
+        <AppRouter />
+      </TenantProvider>
+    </AuthProvider>
   );
 };
 
